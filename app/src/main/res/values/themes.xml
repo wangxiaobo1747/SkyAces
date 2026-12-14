@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.SkyAces" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#085DE1</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
