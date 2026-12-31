@@ -3,23 +3,31 @@ package com.xiaobo.skyaces
 import kotlin.math.*
 import kotlin.random.Random
 
-enum class Phase { TITLE, HELP, PLAYING, PAUSED, OVER, WON }
+enum class Phase { TITLE, HELP, PLAYING, UPGRADING, PAUSED, OVER, WON }
+enum class Upgrade { RATE, POWER }
 enum class Supply(val label: String) { SHIELD("护盾启动"), LIFE("生命 +1"), BOMB("全屏清除") }
-enum class Kind(val health: Int, val points: Int, val halfW: Float, val halfH: Float) {
-    SCOUT(1, 100, 16f, 11f), FIGHTER(2, 150, 20f, 13f),
-    ACE(3, 200, 22f, 16f), TANK(9, 500, 21f, 19f)
+enum class Kind(val health: Int, val points: Long, val halfW: Float, val halfH: Float) {
+    SCOUT(2, 100, 16f, 11f), FIGHTER(3, 150, 20f, 13f),
+    ACE(5, 200, 22f, 16f), TANK(12, 500, 21f, 19f)
 }
 enum class Cue { CLICK, START, FIRE, HIT, POP, BOOM, HURT, PICKUP, OVER, CANNON, LEVEL, CHAIN, WARNING, LOCK, BEAM, VICTORY }
 
+// Durability and damage change in hundredths. Round each hit so a lethal volley
+// cannot leave a sliver of health due to floating-point subtraction.
+internal fun remainingHp(hp: Float, damage: Float) = max(0, ((hp - damage) * 100).roundToInt()) / 100f
+
 class Enemy(val kind: Kind, val origin: Float, var y: Float, val speed: Float = 0f,
-            var cooldown: Float = 1f, val sway: Float = 0f) {
+            var cooldown: Float = 1f, val sway: Float = 0f, strength: Float = 1f) {
     var x = origin
-    var hp = kind.health
+    // Snapshot durability when spawning. A damaged enemy never heals as the wave advances.
+    val maxHp = kind.health * strength
+    var hp = maxHp
     var age = 0f
     var flash = 0f
     var aim = 0f
 }
-class Shot(var x: Float, var y: Float, val vx: Float, val vy: Float, val radius: Float, val wing: Boolean = false)
+class Shot(var x: Float, var y: Float, val vx: Float, val vy: Float, val radius: Float, val wing: Boolean = false,
+           val damage: Float = 1f)
 class Drop(val type: Supply, val origin: Float, var y: Float) { var x = origin }
 class Island(val x: Float, var y: Float, val variant: Int)
 class Effect(val x: Float, val y: Float, val size: Float, val message: String = "",
@@ -31,6 +39,15 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         const val HZ = 120
         const val DT = 1f / HZ
         const val MAX_LIVES = 5
+        const val BASE_DAMAGE = .8f
+        const val BONUS_PERCENT = 10
+        const val MAX_RATE = 300
+        const val KILLS_PER_LEVEL = 16
+        fun threshold(level: Int) = when (level) {
+            1 -> 5
+            2 -> 14
+            else -> 26 + (level - 3) * KILLS_PER_LEVEL
+        }
     }
     var phase = Phase.TITLE
         private set
@@ -40,7 +57,7 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
     val time get() = ticks.toFloat() / HZ
     var scroll = 0f
         private set
-    var score = 0
+    var score = 0L
         private set
     var kills = 0
         private set
@@ -98,7 +115,42 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
     val wave get() = 1 + bosses
     fun wingY(side: Int) = y + 19 + sin(time*5)*3 + max(0f,40-abs(wingX(side)-x))*.6f
     fun wingX(side: Int) = (x+side*47-bank*9).coerceIn(13f,347f)
-    val nextLevel get() = when (level) { 1 -> 2; 2 -> 5; 3 -> 9; else -> 0 }
+    val formation get() = min(level, 4)
+    val nextLevel get() = threshold(level)
+    val previousLevel get() = if (level == 1) 0 else threshold(level - 1)
+    var ratePercent = 100
+        private set
+    var powerPercent = 100
+        private set
+    // Keep the timed duel comparable with existing best times.
+    val baseDamage get() = if (challenge) 1f else BASE_DAMAGE
+    val shotDamage get() = baseDamage * powerPercent / 100f
+    val firePeriod get() = .145f * 100 / ratePercent
+    private val wingPeriod get() = .26f * 100 / ratePercent
+    val enemyPercent get() = if (challenge) 100 else 100 + 25 * bosses + 10 * (ticks / (20 * HZ))
+    private val strength get() = enemyPercent / 100f
+    private val earnedUpgrade get() = !challenge && kills >= nextLevel
+    private val canUpgrade get() = earnedUpgrade && victory == 0f
+
+    // Consume a single threshold per tap, including multi-kills from a bomb.
+    fun choose(upgrade: Upgrade) {
+        if (phase != Phase.UPGRADING) return
+        when (upgrade) {
+            Upgrade.RATE -> {
+                if (ratePercent >= MAX_RATE) return
+                val ratio = ratePercent.toFloat() / (ratePercent + BONUS_PERCENT)
+                fire *= ratio
+                wingFire *= ratio
+                ratePercent += BONUS_PERCENT
+            }
+            Upgrade.POWER -> powerPercent += BONUS_PERCENT
+        }
+        level++
+        levelFlash = 1.25f
+        phase = if (earnedUpgrade) Phase.UPGRADING else Phase.PLAYING
+        sound(Cue.LEVEL)
+    }
+
     val enemies = ArrayList<Enemy>()
     val shots = ArrayList<Shot>()
     val threats = ArrayList<Shot>()
@@ -114,8 +166,10 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
 
     fun title() { phase = Phase.TITLE }
     fun help() { if (phase == Phase.TITLE) phase = Phase.HELP }
-    fun pause() { if (phase == Phase.PLAYING) phase = Phase.PAUSED }
-    fun resume() { if (phase == Phase.PAUSED) phase = Phase.PLAYING }
+    fun pause() { if (phase == Phase.PLAYING || phase == Phase.UPGRADING) phase = Phase.PAUSED }
+    fun resume() {
+        if (phase == Phase.PAUSED) phase = if (canUpgrade) Phase.UPGRADING else Phase.PLAYING
+    }
 
     fun start(quick: Boolean = false) {
         challenge = quick
@@ -125,6 +179,8 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         victory = 0f
         impact = 0f
         level = if (quick) 4 else 1
+        ratePercent = 100
+        powerPercent = 100
         combo = 0
         longest = 0
         chainTime = 0f
@@ -134,7 +190,7 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         lastHit = -1f
         ticks = 0
         scroll = 0f
-        score = 0
+        score = 0L
         kills = 0
         lives = 3
         shieldTicks = 0
@@ -171,7 +227,7 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
     }
 
     private fun enterBoss() {
-        boss = Falcon(bosses+1,level,challenge)
+        boss = Falcon(wave,formation,challenge)
         shots.clear()
         enemies.clear()
         threats.clear()
@@ -225,7 +281,7 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
             }
             val stagger = if (count == 2) i * 42f else abs(offset) * 38f
             enemies.add(Enemy(kind, center + offset * spacing, -25 - stagger,
-                speed, 1.45f + .35f * i, sway))
+                speed, 1.45f + .35f * i, sway, strength))
         }
     }
 
@@ -240,7 +296,9 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         if (scroll >= nextIsland) {
             val ix = if (islandIndex % 2 == 1) 58f + rng.nextFloat() * 36 else 268f + rng.nextFloat() * 38
             islands.add(Island(ix, -110f, islandIndex % 3))
-            if (boss==null && victory==0f && time<nextBoss-4f) enemies.add(Enemy(Kind.TANK, ix, -110f, cooldown = 1.2f))
+            if (boss==null && victory==0f && time<nextBoss-4f) {
+                enemies.add(Enemy(Kind.TANK, ix, -110f, cooldown = 1.2f, strength = strength))
+            }
             islandIndex++
             nextIsland += 310f + rng.nextFloat() * 60
         }
@@ -301,17 +359,13 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         }
     }
 
-    private fun award(points: Int) {
-        score += points
+    private fun award(points: Long) {
+        score = addScore(score, points)
         kills++
         combo++
         longest = max(longest,combo)
         chainTime = 3f
-        if (level<4 && kills>=nextLevel) {
-            level++
-            levelFlash = 1.25f
-            sound(Cue.LEVEL)
-        } else if (combo%5==0) sound(Cue.CHAIN)
+        if (!earnedUpgrade && combo%5==0) sound(Cue.CHAIN)
     }
 
     private fun hitFeedback() {
@@ -332,22 +386,23 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
 
     private fun playerFire(dt: Float) {
         if (boss?.active==false) { fire=0f; return }
+        val shotPower = shotDamage
         fire -= dt
         if (fire <= 0f) {
-            if (level==1) shots.add(Shot(x, y-24, 0f, -535f, 3f))
+            if (level==1) shots.add(Shot(x, y-24, 0f, -535f, 3f, damage = shotPower))
             else for (side in -1..1 step 2) {
-                shots.add(Shot(x+side*9, y-21, 0f, -535f, 3f))
-                if (level>=3) shots.add(Shot(x+side*18, y-15, side*132f, -510f, 2.5f))
+                shots.add(Shot(x+side*9, y-21, 0f, -535f, 3f, damage = shotPower))
+                if (level>=3) shots.add(Shot(x+side*18, y-15, side*132f, -510f, 2.5f, damage = shotPower))
             }
             sound(Cue.FIRE)
-            fire += .145f
+            fire += firePeriod
         }
-        if (level==4) {
+        if (level>=4) {
             wingFire -= dt
             if (wingFire<=0f) {
                 for (side in -1..1 step 2)
-                    shots.add(Shot(wingX(side),wingY(side)-12,-side*28f,-560f,2.5f,true))
-                wingFire += .26f
+                    shots.add(Shot(wingX(side),wingY(side)-12,-side*28f,-560f,2.5f,true,shotPower))
+                wingFire += wingPeriod
             }
         }
         for (i in shots.indices.reversed()) {
@@ -358,10 +413,10 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
             val f = boss
             if (f!=null && f.overlaps(b.x,b.y,b.radius,6f)) {
                 shots.removeAt(i)
-                f.hit()
+                f.hit(b.damage)
                 hitFeedback()
                 effects.add(Effect(b.x,b.y,10f,duration=.16f))
-                if (f.hp==0) defeatBoss(f)
+                if (f.hp==0f) defeatBoss(f)
                 continue
             }
             for (j in enemies.indices.reversed()) {
@@ -369,7 +424,8 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
                 if (e.y < 0 || abs(e.x - b.x) > e.kind.halfW + b.radius ||
                     abs(e.y - b.y) > e.kind.halfH + 7) continue
                 shots.removeAt(i)
-                if (--e.hp == 0) {
+                e.hp = remainingHp(e.hp, b.damage)
+                if (e.hp == 0f) {
                     destroy(e, true)
                     enemies.removeAt(j)
                 } else {
@@ -458,7 +514,9 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
         bank += (((targetX - x) / 27f).coerceIn(-1f, 1f) - bank) * .13f
         x += ((targetX - x) * .24f).coerceIn(-8f, 8f)
         y += ((targetY - y) * .24f).coerceIn(-8f, 8f)
-        advanceWorld(dt, min(1f, time / 115f))
+        // Speed approaches a playable ceiling. Durability continues to rise.
+        val pressure = time + bosses * 12f
+        advanceWorld(dt, pressure / (pressure + 75f))
         if (victory==0f) playerFire(dt) else { shots.clear(); fire = 0f }
         collect(dt)
         val f = boss
@@ -484,5 +542,7 @@ class Battle(private val rng: Random = Random.Default, val sound: (Cue) -> Unit 
                 hurt()
             }
         }
+        // Finish resolving this tick before freezing; a fatal hit always takes priority.
+        if (phase == Phase.PLAYING && canUpgrade) phase = Phase.UPGRADING
     }
 }

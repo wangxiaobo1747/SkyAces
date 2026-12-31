@@ -3,7 +3,7 @@ package com.xiaobo.skyaces
 import android.graphics.*
 import kotlin.math.*
 
-enum class Action { SOUND, HAPTICS, DUEL, START, HELP, BACK, PAUSE, RESUME, RETRY, HOME }
+enum class Action { SOUND, HAPTICS, DUEL, START, HELP, BACK, PAUSE, RESUME, RETRY, HOME, RATE, POWER }
 
 class Hud(private val art: Art) {
     private val fill = Paint()
@@ -22,9 +22,11 @@ class Hud(private val art: Art) {
     var top = 38f
     var sound = true
     var haptics = true
-    var best = 0
+    var best = 0L
     var fastest = 0
     private val power = listOf("单发","双排","散射","僚机")
+    private val lightning = listOf("000011110","000111100","001111000","011110000","111111111","000011110","000111100","000111000","001100000","001000000")
+    private val flame = listOf("000001000","000011000","000111000","010111010","011111110","111121111","111222111","112222211","011222110","001111100")
     private val timer = listOf("0011100","0001000","0111110","1001001","1001101","1000001","0111110")
     private val skull = listOf("001111100","011111110","111111111","100111001","100111001","011101110","001111100","001010100")
     private val phone = listOf("00011111000","01010001010","10010001001","10010001001","10010001001","01010101010","00011111000")
@@ -90,19 +92,38 @@ class Hud(private val art: Art) {
         }
     }
 
-    private fun number(value: Int,x: Float,y: Float,scale: Float,color: Int=WHITE) {
-        val count = max(6,value.toString().length)
-        var n = value
-        var l = x+(count*2.5f-4.5f)*scale
-        val t = y-3.5f*scale
-        repeat(count) {
-            val digit = digits[n%10]
+    private var cachedScore = -1L
+    private var scoreText = ""
+
+    // Pixel digits, punctuation and the Chinese suffix share one centered baseline.
+    private fun number(value: Long, x: Float, y: Float, scale: Float, maxWidth: Float, color: Int = WHITE) {
+        if (value != cachedScore) {
+            scoreText = formatScore(value)
+            cachedScore = value
+        }
+        val text = scoreText
+        val hasUnit = !text.last().isDigit()
+        val end = if (hasUnit) text.lastIndex else text.length
+        val width = end * 5 - 1 - (if ('.' in text) 2 else 0) + (if (hasUnit) 9 else 0)
+        val s = min(scale, maxWidth / width)
+        var left = x - width * s / 2
+        val top = y - 3.5f * s
+        for (k in 0 until end) {
+            if (text[k] == '.') {
+                rect(left,top+5*s,left+2*s,top+7*s,color)
+                left += 3*s
+                continue
+            }
+            val digit = digits[text[k] - '0']
             for (i in 0..6) for (j in 0..3) {
                 if (digit and (1 shl (27 - 4*i - j)) != 0)
-                    rect(l+j*scale,t+i*scale,l+(j+1)*scale,t+(i+1)*scale,color)
+                    rect(left+j*s,top+i*s,left+(j+1)*s,top+(i+1)*s,color)
             }
-            n /= 10
-            l -= 5*scale
+            left += 5*s
+        }
+        if (hasUnit) {
+            val unit = if (text.last() == '万') "万" else "亿"
+            label(unit,left+4.5f*s,y,7f*s,if (color == GOLD) GOLD else ICE)
         }
     }
 
@@ -165,7 +186,7 @@ class Hud(private val art: Art) {
         }
         plate(73f,top,116f,36f)
         icon(cup,34f,top-1,2f,GOLD)
-        number(best,87f,top-1,2.35f)
+        number(best,87f,top-1,2.35f,72f)
         small(Action.HAPTICS,278f,top)
         small(Action.SOUND,326f,top)
         val mainY = min(h*.775f,h-116)
@@ -228,10 +249,59 @@ class Hud(private val art: Art) {
         rect(54f,y+95,306f,y+97,0xff216197.toInt())
         label("击落敌机 +100～200   ·   摧毁坦克 +500",180f,y+122,13f,ICE)
         c.restore()
-        label("击毁 2 / 5 / 9 个目标自动升级",180f,y+109,14f,GOLD)
-        label("双排射击   ›   扇形散射   ›   双僚机",180f,y+133,13f)
-        label("首领半血后，避开红色光束预警线",180f,y+166,13f,ICE)
+        val milestones = (1..3).joinToString("、") { Battle.threshold(it).toString() }
+        label("击毁 ${milestones} 个，之后每 ${Battle.KILLS_PER_LEVEL} 个升级",180f,y+109,13f,GOLD)
+        label("升级选攻速或伤害，逐步解锁双僚机",180f,y+133,13f)
+        label("敌军持续强化，首领半血后注意躲光束",180f,y+166,13f,ICE)
         button(Action.BACK,"返回首页",y+215,true)
+    }
+
+    private fun upgradeCard(g: Battle, rapid: Boolean, y: Float) {
+        val x = if (rapid) 107f else 253f
+        val current = if (rapid) g.ratePercent else g.powerPercent
+        val full = rapid && current >= Battle.MAX_RATE
+        val ink = if (full) 0xff466080.toInt() else if (rapid) 0xff055da6.toInt() else 0xffa13d28.toInt()
+        val edge = if (full) 0xffa2b8d1.toInt() else if (rapid) cyan else 0xffffab49.toInt()
+        val light = if (rapid) ICE else 0xffffe48a.toInt()
+        val action = if (rapid) Action.RATE else Action.POWER
+        val cy = if (full) y else y + register(action,x,y,132f,191f)
+        panel(x,y+5,134f,193f,INK,10f)
+        panel(x,cy,134f,193f,INK,10f)
+        panel(x,cy,130f,189f,edge,9f)
+        panel(x,cy,125f,184f,ink,7f)
+        panel(x,cy+20,125f,144f,0xff102d56.toInt(),6f)
+        label(if (rapid) "提升攻速" else "提升伤害",x,cy-72,17f,WHITE,2f)
+        panel(x,cy-32,54f,54f,edge,15f)
+        panel(x,cy-32,49f,49f,ink,14f)
+        icon(if (rapid) lightning else flame,x,cy-32,3.2f,light)
+        if (!full) {
+            glint(x-32,cy-19,3f)
+            glint(x+29,cy-45,4f)
+        }
+        label(if (full) "已满级" else "+${Battle.BONUS_PERCENT}%",x,cy+13,22f,light,3f)
+        label(if (rapid) "主机与僚机射速" else "每发子弹威力",x,cy+38,12f)
+        panel(x,cy+67,111f,29f,edge,5f)
+        label(if (full) "上限 $current%" else "$current% › ${current+Battle.BONUS_PERCENT}%",
+            x,cy+66,if (current>=975) 12f else 14f,INK)
+    }
+
+    private fun upgrades(g: Battle) {
+        val y = g.height/2
+        val next = g.level+1
+        dialog(y,392f,"战机升级")
+        art.stamp(c,art.player,180f,y-102,48f)
+        label("LV.${g.level}",113f,y-100,17f,ICE)
+        label("LV.$next",247f,y-100,19f,GOLD)
+        val bonus = when (next) {
+            2 -> "同步解锁双排射击"
+            3 -> "同步解锁扇形散射"
+            4 -> "同步解锁双僚机"
+            else -> "第 ${g.wave} 波   ·   敌军耐久 ${g.enemyPercent}%"
+        }
+        label(bonus,180f,y-64,14f,GOLD)
+        upgradeCard(g,true,y+48)
+        upgradeCard(g,false,y+48)
+        label("战斗已暂停   ·   选择一项继续",180f,y+169,13f,ICE)
     }
 
     private fun stats(game: Battle) {
@@ -240,7 +310,7 @@ class Hud(private val art: Art) {
             val tenths = ((if (game.clearTime>0) game.clearTime else game.time)*10).roundToInt()
             icon(timer,38f,top-1,2.6f,GOLD)
             label("${tenths/10}.${tenths%10} s",91f,top-1,18f)
-        } else number(game.score,78f,top-1,if (game.score<1000000) 3f else 2.4f)
+        } else number(game.score,78f,top-1,3f,108f)
         plate(223f,top,146f,40f)
         for (i in 0 until game.lives) {
             val x = 223 + (i - (game.lives-1)*.5f)*25
@@ -257,7 +327,7 @@ class Hud(private val art: Art) {
             label(if (f.rage) "赤隼 II" else "赤隼 I",65f,v,12f,WHITE)
             rect(93f,v-5,299f,v+5,0xff531d48.toInt())
             rect(93f,v-5,93f+206*f.trail,v+5,WHITE)
-            val ratio = f.hp.toFloat()/f.health
+            val ratio = f.hp/f.health
             rect(93f,v-5,93f+206*ratio,v+5,accent)
             rect(93f,v-5,93f+206*ratio,v-2,0x66ffffff)
             for (i in 1..9) rect(93f+i*20.6f,v-5,94f+i*20.6f,v+5,INK)
@@ -274,7 +344,8 @@ class Hud(private val art: Art) {
                 label("首领来袭 · 赤隼",201f,cy,19f,WHITE,3f)
             }
         } else if (!game.challenge) {
-            label("WAVE  " + game.wave.toString().padStart(2,'0'),57f,top+39,12f,WHITE,4f)
+            panel(83f,top+39,136f,22f,0xcd081d48.toInt())
+            label("第${game.wave}波  敌方耐久${game.enemyPercent}%",83f,top+39,11f,ICE)
             if (game.combo>=2) {
                 label("${game.combo} 连击",294f,top+40,17f,GOLD,4f)
                 rect(261f,top+54,327f,top+57,INK)
@@ -282,18 +353,24 @@ class Hud(private val art: Art) {
             }
         }
         val base = game.height-25
-        if (game.levelFlash>0) {
-            panel(93f,base,156f,31f,GOLD)
-            panel(93f,base,151f,26f,INK)
-            label("LV.${game.level}  ${power[game.level-1]}已解锁",93f,base,14f,GOLD)
-            glint(156f,base-9,4+3*sin(game.time*14))
-        } else {
+        if (game.challenge) {
             panel(79f,base,128f,27f,INK)
-            label("LV.${game.level}",39f,base,12f,GOLD)
-            label(power[game.level-1],78f,base,13f)
-            for (i in 0..3) {
-                val l = 100f+9*i
-                rect(l,base-5,l+6,base+5,if (i<game.level) GOLD else 0xff3b507f.toInt())
+            label("LV.4   双僚机",79f,base,13f,GOLD)
+        } else {
+            panel(180f,base,330f,32f,INK)
+            label("LV.${game.level}  ${power[game.formation-1]}",63f,base-3,12f,GOLD)
+            val progress = (game.kills-game.previousLevel).toFloat()/(game.nextLevel-game.previousLevel)
+            rect(27f,base+7,101f,base+10,0xff3b507f.toInt())
+            rect(27f,base+7,27+74*progress.coerceIn(0f,1f),base+10,GOLD)
+            icon(lightning,121f,base,1.45f,cyan)
+            label("攻速 ${game.ratePercent}%",173f,base,12f,ICE)
+            icon(flame,233f,base,1.45f,GOLD)
+            label("伤害 ${game.powerPercent}%",286f,base,12f,GOLD)
+            if (game.levelFlash>0) {
+                val msg = if (game.level<=4) "${power[game.level-1]}已解锁" else "战机已强化"
+                panel(180f,base-42,178f,27f,INK)
+                label("LV.${game.level}   $msg",180f,base-42,14f,GOLD)
+                glint(253f,base-48,4+3*sin(game.time*14))
             }
         }
         if (game.victory in .2f..1.9f) {
@@ -304,15 +381,15 @@ class Hud(private val art: Art) {
         if (showHint && game.time < 3f && game.level==1) {
             label("‹‹   拖动战机  ·  自动射击   ››",180f,game.height-66,15f,WHITE,4f)
         }
-        if (game.shield > 0) {
+        if (game.shield > 0 && game.phase == Phase.PLAYING) {
             val tenth = ceil(game.shield * 10f - .0001f).toInt()
-            c.save()
-            c.translate(0f,base-top-39)
-            art.stamp(c,art.drops[0],196f,top+39,24f)
-            rect(212f,top+36,284f,top+44,INK)
-            rect(214f,top+38,214+68*game.shield/3,top+42,ICE)
-            label("${tenth/10}.${tenth%10}s",308f,top+38,14f,WHITE,4f)
-            c.restore()
+            val sx = if (game.challenge) 260f else if (f == null) 205f else 63f
+            val sy = if (game.challenge) base else if (f == null) top+39 else top+73
+            panel(sx,sy,96f,22f,0xe1081d48.toInt())
+            art.stamp(c,art.drops[0],sx-36,sy,18f)
+            rect(sx-24,sy-2,sx+11,sy+3,0xff3b507f.toInt())
+            rect(sx-24,sy-2,sx-24+35*game.shield/3,sy+3,ICE)
+            label("${tenth/10}.${tenth%10}s",sx+29,sy,11f,WHITE)
         }
     }
 
@@ -328,6 +405,7 @@ class Hud(private val art: Art) {
                 help(h)
             }
             Phase.PLAYING -> stats(game)
+            Phase.UPGRADING -> upgrades(game)
             Phase.PAUSED, Phase.OVER, Phase.WON -> {
                 val win = game.phase==Phase.WON
                 val over = game.phase!=Phase.PAUSED
@@ -347,18 +425,20 @@ class Hud(private val art: Art) {
                             glint(180+s*29f,y-28,5f)
                             glint(180+s*46f,y-28,3f)
                         }
-                    } else label(if (fastest==0) "满级战机  ·  击破赤隼" else
+                    } else label(if (fastest==0) "双僚机出战  ·  击破赤隼" else
                         "最快击破  ${fastest/10}.${fastest%10} 秒",180f,y-29,15f)
-                    label(if (win) "剩余生命  ${game.lives}" else "首领剩余耐久  ${game.boss?.hp ?: 0}",180f,y+1,14f,ICE)
+                    label(if (win) "剩余生命  ${game.lives}" else "首领剩余耐久  ${game.boss?.hp?.toInt() ?: 0}",180f,y+1,14f,ICE)
                     if (win) label("最快击破  ${fastest/10}.${fastest%10} 秒",180f,y+24,13f,ICE)
                 } else {
-                    label(if (over && record) "新纪录！" else if (over) "最终得分" else "当前得分",
-                        180f,y-104,15f,ICE)
-                    number(game.score,180f,y-70,5f,GOLD)
+                    val title = if (over && record) "新纪录！" else if (over) "最终得分" else "当前得分"
+                    val detail = if (game.score >= WAN) "$title  ·  ${game.score} 分" else title
+                    label(detail,180f,y-106,if (detail.length > 23) 12f else 15f,ICE)
+                    number(game.score,180f,y-70,5f,240f,GOLD)
                     icon(cup,126f,y-25,2f,GOLD)
-                    number(best,195f,y-25,2.6f)
-                    label("击毁目标 ${game.kills}    ·    飞行 ${game.time.toInt()} 秒",180f,y+8,14f,WHITE)
-                    label("最佳连击 ${game.longest}    ·    击败首领 ${game.bosses}",180f,y+29,13f,ICE)
+                    number(best,195f,y-25,2.6f,102f)
+                    label("LV.${game.level}    攻速 ${game.ratePercent}%    伤害 ${game.powerPercent}%",180f,y,13f,GOLD)
+                    label("击毁 ${game.kills}    ·    飞行 ${game.time.toInt()} 秒",180f,y+19,13f,WHITE)
+                    label("最佳连击 ${game.longest}    ·    击败首领 ${game.bosses}",180f,y+36,12f,ICE)
                 }
                 if (over) {
                     button(Action.RETRY,"再来一局",y+79,true)

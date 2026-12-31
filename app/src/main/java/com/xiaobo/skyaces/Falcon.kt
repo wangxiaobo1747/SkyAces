@@ -8,10 +8,10 @@ class Falcon(val number: Int, level: Int, duel: Boolean = false) {
         const val INTRO = 2.4f
         const val MUZZLE = 43f
         const val BEAM_RADIUS = 11f
-        const val POINTS = 3000
+        const val POINTS = 3000L
     }
-    val health = if (duel) 270 else 40 + 37 * level + min(number - 1, 5) * 18
-    var hp = health
+    val health = if (duel) 270 else 90 + 42 * level + (number - 1) * 120
+    var hp = health.toFloat()
         private set
     var trail = 1f
         private set
@@ -42,15 +42,15 @@ class Falcon(val number: Int, level: Int, duel: Boolean = false) {
             (abs(dx-39) < 12+w && abs(dy) < 25+h))
     }
 
-    fun hit() {
-        hp--
+    fun hit(damage: Float = 1f) {
+        hp = remainingHp(hp, damage)
         flash = .052f
     }
 
     fun update(dt: Float, height: Float, playerX: Float, bullets: MutableList<Shot>, sound: (Cue)->Unit) {
         age += dt
         flash = max(0f, flash-dt)
-        trail = max(hp.toFloat()/health, trail-dt*.24f)
+        trail = max(hp/health, trail-dt*.24f)
         val altitude = height*.16f + 91f
         if (!active) {
             val p = ((age-1.1f)/(INTRO-1.1f)).coerceIn(0f,1f)
@@ -89,7 +89,7 @@ class Falcon(val number: Int, level: Int, duel: Boolean = false) {
             return
         }
         pursuit = 0f
-        val speed = (if (rage) 174f else 151f) + min(number-1,5)*6
+        val speed = (if (rage) 174f else 151f) + 48f * (number - 1) / (number + 5)
         when {
             laserNext -> {
                 charge = 1.05f
@@ -114,6 +114,6 @@ class Falcon(val number: Int, level: Int, duel: Boolean = false) {
             }
         }
         cycle++
-        cooldown = if (rage) .95f else 1.24f
+        cooldown = (if (rage) .95f else 1.24f) * (1f - .25f * (number - 1) / (number + 4))
     }
 }

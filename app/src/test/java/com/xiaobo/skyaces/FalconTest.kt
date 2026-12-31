@@ -13,28 +13,29 @@ class FalconTest {
         repeat(count) { g.enemies.add(Enemy(Kind.SCOUT,70f,155f)) }
         g.drops.add(Drop(Supply.BOMB,g.x,g.y))
         g.step()
+        if (g.phase == Phase.UPGRADING) g.choose(Upgrade.POWER)
     }
 
     @Test fun upgradeMilestonesChangeActualFirePatterns() {
         g.start()
         g.enemies.clear()
-        eliminate(2)
+        eliminate(5)
         assertEquals(2,g.level)
         g.shots.clear()
         runTicks(18)
         assertEquals(2,g.shots.size)
         assertTrue(g.shots.all { it.vx==0f })
-        eliminate(3)
+        eliminate(9)
         assertEquals(3,g.level)
         g.shots.clear()
         runTicks(18)
         assertEquals(2,g.shots.count { abs(it.vx)>100 })
-        eliminate(4)
+        eliminate(12)
         assertEquals(4,g.level)
         g.step() // The pickup is collected after firing, so the new formation fires on the next tick.
         assertEquals(2,g.shots.count { it.wing })
-        assertEquals(9,g.longest)
-        assertEquals(900,g.score)
+        assertEquals(26,g.longest)
+        assertEquals(2600L,g.score)
         assertEquals(3,cues.count { it==Cue.LEVEL })
         g.start()
         assertEquals(1,g.level)
@@ -45,23 +46,24 @@ class FalconTest {
     @Test fun comboWindowFreezesAndExpiresWithoutDowngrading() {
         g.start()
         g.enemies.clear()
-        eliminate(2)
+        eliminate(5)
         g.pause()
         runTicks(800)
-        assertEquals(2,g.combo)
+        assertEquals(5,g.combo)
         g.resume()
         runTicks(362)
         assertEquals(0,g.combo)
-        assertEquals(2,g.longest)
+        assertEquals(5,g.longest)
         assertEquals(2,g.level)
     }
 
     @Test fun bossIntroIsProtectedAndFanFires() {
         g.start(true)
         val f = g.boss!!
+        assertEquals(1f,g.shotDamage)
         runTicks(220)
         assertFalse(f.active)
-        assertEquals(f.health,f.hp)
+        assertEquals(f.health.toFloat(),f.hp)
         assertTrue(g.threats.isEmpty() && g.shots.isEmpty())
         runTicks(160)
         assertEquals(5,g.threats.size)
@@ -134,7 +136,7 @@ class FalconTest {
         g.step()
         val end = g.time
         assertNull(g.boss)
-        assertEquals(3000,g.score)
+        assertEquals(3000L,g.score)
         assertTrue(g.threats.isEmpty())
         assertEquals(1,g.bosses)
         runTicks(400)
@@ -144,7 +146,7 @@ class FalconTest {
         g.start(true)
         assertEquals(0f,g.clearTime)
         assertEquals(4,g.level)
-        assertEquals(0,g.score)
+        assertEquals(0L,g.score)
     }
 
     @Test fun normalModeRepeatsBossAndRestoresLife() {
@@ -152,6 +154,7 @@ class FalconTest {
         repeat(2400) {
             if (it%120==0) g.drops.add(Drop(Supply.SHIELD,g.x,g.y))
             g.step()
+            while (g.phase == Phase.UPGRADING) g.choose(Upgrade.POWER)
         }
         assertNotNull(g.boss)
         runTicks(300)
@@ -165,6 +168,7 @@ class FalconTest {
         repeat(24*Battle.HZ+2) {
             if (it%120==0) g.drops.add(Drop(Supply.SHIELD,g.x,g.y))
             g.step()
+            while (g.phase == Phase.UPGRADING) g.choose(Upgrade.POWER)
         }
         assertEquals(Phase.PLAYING,g.phase)
         assertEquals(2,g.boss?.number)

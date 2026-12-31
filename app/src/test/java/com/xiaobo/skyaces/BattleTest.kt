@@ -6,7 +6,11 @@ import org.junit.Test
 
 class BattleTest {
     private val game = Battle(Random(13)).apply { start(); enemies.clear() }
-    private fun advance(n: Int) = repeat(n) { game.step() }
+    private fun stepWithUpgrades() {
+        game.step()
+        while (game.phase == Phase.UPGRADING) game.choose(Upgrade.POWER)
+    }
+    private fun advance(n: Int) = repeat(n) { stepWithUpgrades() }
     private fun hit() = game.threats.add(Shot(game.x,game.y,0f,0f,5f))
     private fun supply(type: Supply) = game.drops.add(Drop(type,game.x,game.y))
 
@@ -29,25 +33,36 @@ class BattleTest {
         game.enemies.add(Enemy(Kind.FIGHTER,game.x,game.y-75))
         advance(14)
         assertTrue(game.enemies.single().flash>0f)
-        assertEquals(1,game.enemies.single().hp)
+        assertEquals(2.2f,game.enemies.single().hp,.0001f)
+        advance(36)
+        assertEquals(.6f,game.enemies.single().hp,.0001f)
         advance(18)
         assertTrue(game.enemies.isEmpty())
-        assertEquals(150,game.score)
+        assertEquals(150L,game.score)
         advance(240)
         assertTrue(game.shots.all { it.y >= -12 && it.vy<0 })
     }
 
-    @Test fun tankNeedsNineHitsAndScoresOnlyOnce() {
-        val tank = Enemy(Kind.TANK,game.x,game.y-120,cooldown = 10f)
-        game.enemies.add(tank)
-        for (i in 1..9) {
-            game.shots.add(Shot(tank.x,tank.y,0f,-535f,3f))
-            game.step()
-            assertEquals(9-i,tank.hp)
-            assertEquals(if (i==9) 500 else 0,game.score)
+    @Test fun openingEnemiesRequireSustainedFireAndScoreOnlyOnce() {
+        for ((kind,hits) in listOf(Kind.SCOUT to 3, Kind.FIGHTER to 4, Kind.ACE to 7, Kind.TANK to 15)) {
+            game.start()
+            game.enemies.clear()
+            val target = Enemy(kind,game.x,game.y-120,cooldown = 10f)
+            game.enemies.add(target)
+            var count = 0
+            var previous = target.hp
+            repeat(270) {
+                game.step()
+                if (target.hp < previous) {
+                    count++
+                    previous = target.hp
+                }
+                assertEquals(if (count < hits) 0L else kind.points,game.score)
+            }
+            assertEquals(kind.name,hits,count)
+            assertEquals(1,game.kills)
+            assertTrue(game.enemies.isEmpty())
         }
-        assertEquals(1,game.kills)
-        assertTrue(game.enemies.isEmpty())
     }
 
     @Test fun enemyAttacksActuallyReachPlayer() {
@@ -76,7 +91,7 @@ class BattleTest {
             game.enemies.clear()
             game.enemies.add(Enemy(Kind.SCOUT,game.x+14,game.y))
             hit()
-            game.step()
+            stepWithUpgrades()
         }
         assertEquals(3,game.lives)
         assertTrue(game.shield>0f)
@@ -96,7 +111,7 @@ class BattleTest {
         assertEquals(3,game.lives)
         assertEquals(Kind.ACE,game.enemies.single().kind)
         assertTrue(game.threats.isEmpty())
-        assertEquals(600,game.score)
+        assertEquals(600L,game.score)
     }
 
     @Test fun lifeCapAndMultipleHits() {
@@ -141,7 +156,7 @@ class BattleTest {
         assertEquals(end,game.time)
         game.start()
         assertEquals(3,game.lives)
-        assertEquals(0,game.score)
+        assertEquals(0L,game.score)
         assertEquals(0f,game.grace)
         assertEquals(0f,game.time)
         assertTrue(game.threats.isEmpty() && game.shots.isEmpty() && game.drops.isEmpty())
@@ -156,7 +171,7 @@ class BattleTest {
             game.start()
             repeat(1200) { i ->
                 if (i%40==0) game.drag(rng.nextFloat()*600-300,rng.nextFloat()*600-300)
-                game.step()
+                stepWithUpgrades()
                 assertTrue(game.x in 28f..332f && game.y in 108f..game.height-42)
             }
             game.pause()
@@ -164,10 +179,10 @@ class BattleTest {
         game.start()
         repeat(10*60*Battle.HZ) { tick ->
             if (tick%100==0) supply(Supply.SHIELD)
-            game.step()
+            stepWithUpgrades()
             // At height 900, a four-shot volley can last at most 12 periods.
             // Each wing fires at most 7 simultaneous shots before the oldest exits.
-            val cap = when (game.level) { 1 -> 12; 2 -> 24; 3 -> 48; else -> 62 }
+            val cap = when (game.formation) { 1 -> 12; 2 -> 24; 3 -> 48; else -> 62 }
             assertTrue("Level ${game.level}, shots ${game.shots.size}", game.shots.size<=cap)
             assertTrue(game.enemies.size<40 && game.threats.size<100)
             assertTrue(game.islands.size<9 && game.effects.size<100 && game.drops.size<6)

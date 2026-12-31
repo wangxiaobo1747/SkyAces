@@ -43,7 +43,7 @@ class Scene(private val art: Art, private val hud: Hud) {
             }
             c.restore()
             hud.rect(e.x-21,e.y-32,e.x+21,e.y-24,INK)
-            hud.rect(e.x-19,e.y-30,e.x-19+38f*e.hp/e.kind.health,e.y-26,0xffff5b3c.toInt())
+            hud.rect(e.x-19,e.y-30,e.x-19+38f*e.hp/e.maxHp,e.y-26,0xffff5b3c.toInt())
         } else {
             val b = art.planes[e.kind.ordinal]
             val w = (if (e.kind==Kind.ACE) 52f else 46f) + e.flash*58
@@ -52,6 +52,10 @@ class Scene(private val art: Art, private val hud: Hud) {
             art.stamp(c,b,e.x-6,e.y-12,w,w,85,2)
             art.stamp(c,b,e.x,e.y,w,w,255,tint)
             c.restore()
+            if (e.hp < e.maxHp) {
+                hud.rect(e.x-14,e.y-25,e.x+14,e.y-21,INK)
+                hud.rect(e.x-13,e.y-24,e.x-13+26f*e.hp/e.maxHp,e.y-22,0xffffa13d.toInt())
+            }
         }
     }
 
@@ -95,7 +99,7 @@ class Scene(private val art: Art, private val hud: Hud) {
                 hud.rect(motor-2,y-15,motor+2,y-11,WHITE)
             }
         }
-        if (g.fire > .093f) {
+        if (g.fire > g.firePeriod * .64f) {
             if (g.level==1) {
                 glow(c,x,y-26,20f)
                 art.stamp(c,art.flash[1],x,y-25,16f)
@@ -182,6 +186,10 @@ class Scene(private val art: Art, private val hud: Hud) {
             for (i in g.enemies.indices) enemy(c,g.enemies[i])
             for (i in g.shots.indices) {
                 val b = g.shots[i]
+                if (b.damage > g.baseDamage) {
+                    val tail = min(16f, 6f + 4f * b.damage)
+                    hud.rect(b.x-1.5f,b.y,b.x+1.5f,b.y+tail,0xbaffaa25.toInt())
+                }
                 if (b.wing) {
                     hud.rect(b.x-2,b.y-5,b.x+2,b.y+8,0xff1ae7ff.toInt())
                     hud.rect(b.x-1,b.y-5,b.x+1,b.y+3,WHITE)
@@ -224,10 +232,10 @@ class Scene(private val art: Art, private val hud: Hud) {
                     art.stamp(c,art.flash[1],u,v,10*(1-p))
                 }
             }
-            if (g.shock>0) {
+            if (g.shock>0 && g.phase==Phase.PLAYING) {
                 ring(c,g.x,g.y,(.5f-g.shock)*g.height*2.3f,0xd2fff396.toInt(),9f)
                 c.drawARGB((g.shock*290).toInt(),255,248,207)
-            } else if (g.damage>0 && g.lives>0) c.drawARGB((g.damage*215).toInt(),255,36,44)
+            } else if (g.damage>0 && g.lives>0 && g.phase==Phase.PLAYING) c.drawARGB((g.damage*215).toInt(),255,36,44)
             c.restore()
         }
         hud.draw(g)

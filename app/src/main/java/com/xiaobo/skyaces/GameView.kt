@@ -12,7 +12,7 @@ class GameView(context: Context) : View(context) {
     private val battle = Battle(sound = ::feedback)
     private val art = Art(context.assets)
     private val hud = Hud(art).apply {
-        best = prefs.getInt("best",0)
+        best = loadBest()
         sound = audio.enabled
         haptics = prefs.getBoolean("haptics",true)
         fastest = prefs.getInt("fastest",0)
@@ -60,6 +60,15 @@ class GameView(context: Context) : View(context) {
         }
     }
 
+    // getLong throws for the Int saved by older builds, even with a default.
+    private fun loadBest(): Long = when (val saved = prefs.all["best"]) {
+        is Long -> saved.coerceAtLeast(0L)
+        is Int -> saved.toLong().coerceAtLeast(0L).also {
+            prefs.edit().putLong("best",it).apply()
+        }
+        else -> 0L
+    }
+
     private fun remember() {
         if (battle.challenge) {
             if (battle.phase==Phase.WON) {
@@ -75,7 +84,7 @@ class GameView(context: Context) : View(context) {
         if (battle.score > hud.best) {
             hud.best = battle.score
             hud.record = true
-            prefs.edit().putInt("best",hud.best).apply()
+            prefs.edit().putLong("best",hud.best).apply()
         }
     }
 
@@ -107,7 +116,7 @@ class GameView(context: Context) : View(context) {
     fun back(): Boolean {
         when (battle.phase) {
             Phase.TITLE -> return false
-            Phase.PLAYING -> act(Action.PAUSE)
+            Phase.PLAYING, Phase.UPGRADING -> act(Action.PAUSE)
             Phase.PAUSED -> act(Action.RESUME)
             else -> act(Action.HOME)
         }
@@ -133,6 +142,8 @@ class GameView(context: Context) : View(context) {
             Action.HOME, Action.BACK -> battle.title()
             Action.PAUSE -> { battle.pause(); remember(); audio.suspendAudio() }
             Action.RESUME -> battle.resume()
+            Action.RATE -> battle.choose(Upgrade.RATE)
+            Action.POWER -> battle.choose(Upgrade.POWER)
             Action.DUEL, Action.RETRY, Action.START -> {
                 hud.record = false
                 hud.endTime = 0f
@@ -152,6 +163,7 @@ class GameView(context: Context) : View(context) {
             Phase.TITLE -> Action.START
             Phase.HELP -> Action.BACK
             Phase.PLAYING -> Action.PAUSE
+            Phase.UPGRADING -> return false
             Phase.PAUSED -> Action.RESUME
             Phase.OVER, Phase.WON -> Action.RETRY
         }
@@ -207,11 +219,12 @@ class GameView(context: Context) : View(context) {
         last = now
         if (battle.phase==Phase.PLAYING) {
             remaining += elapsed
-            while (remaining >= Battle.DT) {
+            while (remaining >= Battle.DT && battle.phase == Phase.PLAYING) {
                 battle.step()
                 remaining -= Battle.DT
             }
-            if (battle.phase==Phase.OVER || battle.phase==Phase.WON) {
+            if (battle.phase!=Phase.PLAYING) {
+                remaining = 0f
                 remember()
                 resetTouch()
                 audio.sync(battle.phase)
